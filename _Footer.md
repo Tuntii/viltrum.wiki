@@ -1,0 +1,1 @@
+Copied from [`docs/`](https://github.com/Tuntii/viltrum/tree/main/docs) at [`d9a8d29`](https://github.com/Tuntii/viltrum/commit/d9a8d29954bb7958c2c1228709a8f06b038b78ed). Edit the files in the repo; this wiki is regenerated from them.
