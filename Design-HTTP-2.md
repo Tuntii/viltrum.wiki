@@ -1,6 +1,6 @@
 # Design: HTTP/2
 
-**Status:** h2c (1.8) and h2 over TLS (1.9) done · **Date:** 2026-10-24 · **User docs:** [../http2.md](HTTP-2)
+**Status:** h2c (1.8) and h2 over TLS (1.9) done · **Date:** 2026-10-24 · **User docs:** [HTTP/2](HTTP-2)
 
 ## Why
 
@@ -81,7 +81,7 @@ after each block, and mutated blocks (300k under ASAN and UBSAN during developme
 ## Limits
 
 HTTP/2 lets one connection ask for a great deal of work. The engine holds each of these (values in
-[../http2.md](HTTP-2#limits)):
+[HTTP/2](HTTP-2#limits)):
 
 - the decoded header list (against `Limits.max_header_bytes`): 431, and the block is still decoded to keep
   the table in step. One byte can name a 4 KB table entry, so decoding to the end has a price: fields past

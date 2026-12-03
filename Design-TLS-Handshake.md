@@ -1,6 +1,6 @@
 # Design: viltrum's own TLS 1.3 handshake (hs13)
 
-**Status:** implemented (1.7) · **Builds on:** [Design TLS](Design-TLS) · **Date:** 2026-10-24
+**Status:** implemented (1.7) · **Builds on:** [TLS](Design-TLS) · **Date:** 2026-10-24
 
 ## Why
 

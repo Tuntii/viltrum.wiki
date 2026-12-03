@@ -1,6 +1,6 @@
 # Viltrum Roadmap
 
-Last updated: 2026-10-27 · current release: **v1.13.1**
+Last updated: 2026-12-03 · current release: **v2.0.0**
 
 Viltrum is a small HTTP framework for [V](https://vlang.io) with its **own** HTTP/1.1 engine: one `SO_REUSEPORT`
 epoll worker per CPU, pipelining, and no allocation per request inside the framework. Not a thin wrapper.
@@ -41,7 +41,7 @@ Success looks like:
 
 ---
 
-## Where 1.x stands
+## Where 2.x stands
 
 | Area | Status |
 |------|--------|
@@ -59,7 +59,11 @@ Success looks like:
 | Static files (`static_files`, `c.file`): validators, ranges, `sendfile` | done (Phase 4) |
 | Forms and uploads (`form_value`, `form_file`, `form_parts`) | done (Phase 4) |
 | Streaming responses and Server-Sent Events (`c.stream`, `c.sse`), HTTP/1.1 and HTTP/2 | done (Phase 7) |
-| Generic upgrade, HTTP client | **not on the 1.0 core yet** (they existed on 0.x) |
+| HTTP client: `app.upstream`, `c.fetch`, cleartext HTTP/1.1 upstreams | done (Phase 9a); `https://` upstreams open (9b) |
+| HTTP/2 trailer fields (`c.set_trailer`), gRPC unary | done (2.0.0) |
+| HTTP/3: own QUIC v1 (RFC 9000/9001/9002) and QPACK on the same workers ([design](Design-HTTP-3)) | done (2.0.0); key update, `Alt-Svc`, deferred and streamed responses over HTTP/3 open |
+| Templates (`c.render`, Mustache syntax) | done (2.0.0) |
+| Generic upgrade | **not on the 1.0 core yet** (it existed on 0.x) |
 
 Independent results: the [HttpArena](https://www.http-arena.com) entry lives in
 [benches/httparena](https://github.com/Tuntii/viltrum/tree/main/benches/httparena). In the 2026-10-26 results (v1.10.0) viltrum is first of 19 on HTTP/1.1
@@ -111,19 +115,19 @@ their next run.
 - [x] The known gaps below that matter in production first: lingering close, 413 at the read cap and for
   any oversized `Content-Length`, EINTR on recv/send
 - [x] Static files back on the new core: `app.static_files`, `c.file`, ETag / Last-Modified / 304, byte
-  ranges, large files streamed with `sendfile` ([docs/files.md](Static-Files))
+  ranges, large files streamed with `sendfile` ([Static Files](Static-Files))
 - [x] Forms and uploads back on the new core: `c.form_value`, `c.form_file`, `c.form_parts`, parsed in place
-  ([docs/forms.md](Forms-and-Uploads))
+  ([Forms and Uploads](Forms-and-Uploads))
 
 ## Phase 5 — HTTP/2
 
 Decided on 2026-10-24: cleartext h2 first, then h2 over TLS via ALPN. Design:
-[docs/design/1.x-http2.md](Design-HTTP-2).
+[HTTP/2](Design-HTTP-2).
 
 - [x] HPACK (RFC 7541) in `viltrum.http2`, held to the RFC's examples and fuzzed
 - [x] h2c: prior knowledge on a cleartext listener beside HTTP/1.1, requests through the same router,
       middleware and `Ctx`; flow control and the limits HTTP/2 needs (stream count, CONTINUATION, resets);
-      h2spec 144/146 ([docs/http2.md](HTTP-2))
+      h2spec 144/146 ([HTTP/2](HTTP-2))
 - [x] `c.after` (deferred responses) over HTTP/2: a timer per stream, only that stream waits
 - [x] h2 over TLS, chosen by ALPN, on both handshake paths (mbedtls and our own); h2spec 145/146
 - [x] HttpArena's HTTP/2 profiles: baseline-h2, static-h2, baseline-h2c, json-h2c (2026-10-26: gold on
@@ -140,12 +144,12 @@ Decided on 2026-10-24: cleartext h2 first, then h2 over TLS via ALPN. Design:
 ## Phase 7 — Streaming responses and Server-Sent Events
 
 Decided on 2026-10-25: streaming first; the other candidates wait in the feature backlog below. Design:
-[docs/design/1.x-streaming.md](Design-Streaming).
+[Streaming](Design-Streaming).
 
 - [x] 7a, HTTP/1.1: `c.stream` / `c.sse` with a `StreamHandler`. Covers writes, `end`, timers on the stream,
       `on_drain` for bodies generated at the client's pace, SSE framing and heartbeat, and sends and topic
       publishes from any thread through the hub. Zero-allocation gate on the stream path
-      ([docs/streaming.md](Streaming-and-SSE))
+      ([Streaming and SSE](Streaming-and-SSE))
 - [x] 7b, HTTP/2: the same API per HTTP/2 stream, many streams on one connection, within flow control;
       RST_STREAM ends a stream, a slow stream is reset alone. Zero-allocation gate on the HTTP/2 stream path
 
@@ -158,7 +162,23 @@ Decided on 2026-10-26, after HttpArena's memory-efficiency view put viltrum seco
       them empty; zero-allocation gate on the lend/settle cycle
 - [x] TLS: tls13's record buffers and the handshake's read-ahead lent the same way; mbedtls' context set up
       only for sessions mbedtls has
-- [ ] HTTP/2: the per-connection tables and stream slots (static-h2 used 875 MiB at 1024 connections on v1.10.0)
+- [x] HTTP/2: measured on 2026-10-31, the tables and stream slots are small (two slots, no held output, at close);
+      the 875 MiB static-h2 took at 1024 connections on v1.10.0 was the buffers, and the v1.13.1 run shows 237 MiB
+- [x] `static_files` keeps small files in memory per worker, revalidated by one `stat` per request: 6.4 syscalls a
+      static-h2 request down to 2.1, 45% less system time over h2c (static-h2 spent 163 us CPU a request against
+      39-66 for the leaders)
+
+## Phase 9 — HTTP client
+
+Decided on 2026-11-09: a handler calls another HTTP service without holding its worker. Design:
+[HTTP client](Design-HTTP-Client). Unblocks upstream calls, a reverse proxy on top, and
+Sharkbench.
+
+- [x] 9a: `app.upstream` (resolved at startup) and `c.fetch` / `c.fetched`: cleartext HTTP/1.1 upstreams,
+      keep-alive connections pooled per worker with a bounded queue, timeouts, one retry of an idempotent
+      request on a pooled connection found closed; from HTTP/1.1 and HTTP/2 requests. Zero-allocation gate on a
+      warm pool ([HTTP Client](HTTP-Client))
+- [ ] 9b: `https://` upstreams: mbedtls in client mode, SNI, certificates checked against the system CA bundle
 
 ## Feature backlog
 
@@ -166,7 +186,6 @@ Candidates for the phases after 7, in no order; each needs its own decision befo
 
 | Feature | What it takes, and why |
 |---------|------------------------|
-| Async HTTP client | Non-blocking requests from handlers, on the same epoll workers, with keep-alive pooling and TLS. Unblocks Sharkbench, reverse proxying and upstream calls; existed on 0.x |
 | WebSocket over HTTP/2 | RFC 8441 (extended CONNECT) and permessage-deflate. Today an upgrade over HTTP/2 answers 501 |
 | Observability | `/metrics` in the Prometheus format (requests, latency histogram, connections), request IDs, structured access logs |
 
@@ -179,10 +198,8 @@ None are smuggling or correctness bugs on valid traffic; pull when touched or as
 | Area | Gap |
 |------|-----|
 | Router | 404/405 cost O(routes) |
-| Middleware | Global `cors` answers every OPTIONS |
 | API | `Ctx` exposes internals as `pub mut` (`buf`, `out`, `chain`, `idx`, …); request counter not on `App` |
-| Buffers | Shrink only on close, not when a grown connection goes idle |
-| Tests | Alloc guard around `DateCache.format`; cumulative chunked cap across chunks; trailers split across reads; EMFILE path |
+| Tests | EMFILE path |
 | Lint | Map/array literals not linted (the zero-alloc gate is the real enforcement) |
 
 ---
@@ -192,7 +209,7 @@ None are smuggling or correctness bugs on valid traffic; pull when touched or as
 Unless this file is explicitly revised:
 
 - Competing as edge TLS terminator / multi-tenant gateway (no ACME inside viltrum)
-- Application platform: sessions, auth providers, template engine, ORM
+- Application platform: sessions, auth providers, ORM (templates shipped in 2.0 because HttpArena's fortunes needs them)
 - Wrapping another language’s framework
 - Implementing full RFC surface “for completeness”
 

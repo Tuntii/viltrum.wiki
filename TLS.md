@@ -72,7 +72,7 @@ enable.
 | Versions | TLS 1.3 preferred, TLS 1.2 minimum (mbedtls 3 has no SSLv3, TLS 1.0 or 1.1) |
 | Suites | AEAD only: AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305, with ECDHE in TLS 1.2 |
 | Groups | x25519, secp256r1, secp384r1 |
-| ALPN | `http/1.1`; `h2` first on a listener with `http2` set ([HTTP 2](HTTP-2)) |
+| ALPN | `http/1.1`; `h2` first on a listener with `http2` set ([HTTP/2](HTTP-2)); `h3` alone over QUIC with `http3` set ([HTTP/3](HTTP-3)) |
 | SNI | not required; the listener's certificate is served either way |
 | Session resumption | off: no tickets, every connection does a full handshake |
 | Key update | the server rekeys after 2^24 records under one key (RFC 8446 5.5), and when the client asks; a client that asks more than 1024 times on one connection is cut off |
@@ -91,21 +91,23 @@ Three layers, by where the CPU went:
 - **The handshake** for TLS 1.3 with an X25519 key share, AES-128-GCM and an RSA certificate (what curl,
   OpenSSL and Python offer by default) is viltrum's own: X25519 and RSA-PSS signing in C, the key
   schedule after RFC 8446, checked against RFC 8448's trace. It takes about half the CPU mbedtls did (3.7 ms
-  against 7.4 ms per handshake on a small VM). See [design/1.x-tls-handshake.md](Design-TLS-Handshake).
+  against 7.4 ms per handshake on a small VM). See [TLS 1.3 handshake](Design-TLS-Handshake).
 - **Every other handshake** (TLS 1.2, P-256 key shares, ECDSA certificates, ChaCha20 or AES-256 as the only
   suite) runs on mbedtls 3.6, the copy that ships with V (`thirdparty/mbedtls`, behind `net.mbedtls`). Nothing
   to install.
 - **Records** of TLS 1.3 AES-GCM sessions are sealed and opened by viltrum's own AES-GCM on AES-NI and PCLMUL;
-  TLS 1.2 and ChaCha20 sessions stay on mbedtls.
+  TLS 1.2 and ChaCha20 sessions stay on mbedtls. Output is sealed straight from the write buffer, up to four
+  records (64 KB) at a time, and those go out in one `send`.
 
 A handshake's expensive step runs one per turn of a worker's loop, with the requests that are ready served in
 between, so a burst of new connections does not hold up the open ones.
 
-Design notes and trade-offs: [design/1.x-tls.md](Design-TLS).
+Design notes and trade-offs: [TLS](Design-TLS).
 
 ## Cost
 
-Each TLS connection holds about 50 KB for record buffers. The gcc build gets the fast paths above; a tcc build
+A TLS connection borrows record buffers from its worker while they hold something: about 33 KB for input, and
+up to 66 KB while a response is going out. A quiet connection holds none. The gcc build gets the fast paths above; a tcc build
 (V's default for `v run`) has no 128-bit integers and does all of TLS on mbedtls. Build with `-prod` or
 `-cc gcc` for production.
 

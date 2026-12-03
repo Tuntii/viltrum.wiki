@@ -10,7 +10,7 @@
 | `c.query_param('q')`, `c.query_int('n')` | first query value, `%XX` and `+` decoded |
 | `c.header('name')`, `c.header_values('name')` | first field (any case) / iterator over repeated fields |
 | `c.cookie('name')` | a request cookie's value (every `Cookie` header searched, quotes removed) |
-| `c.body()`, `c.body_text()`, `c.body_int()` | body bytes (chunked bodies arrive decoded) / the same as a string view, for decoders: `json2.decode[User](c.body_text())` (`import x.json2`; V master's json2 slices map keys out of its input, so decode `c.body().bytestr()` when a decoded map outlives the handler) |
+| `c.body()`, `c.body_text()`, `c.body_int()` | body bytes (chunked bodies arrive decoded) / the same as a string view, for decoders: `json2.decode[User](https://github.com/Tuntii/viltrum/blob/main/docs/c.body_text())` (`import x.json2`; V master's json2 slices map keys out of its input, so decode `c.body().bytestr()` when a decoded map outlives the handler) |
 | `c.form_value('f')`, `c.form_int('n')`, `c.form_file('doc')`, `c.form_parts()` | urlencoded and multipart forms ([Forms and Uploads](Forms-and-Uploads)) |
 | `c.worker_id()` | index of the worker thread |
 
@@ -22,9 +22,15 @@ as garbage in tests.
 
 `c.text(status, s)`, `c.text_int(status, n)`, `c.json(status, value)`, `c.html(status, s)`,
 `c.bytes(status, content_type, data)`, `c.no_content(status)`, `c.redirect(status, location)`, `c.file(path)`
-(see [Static Files](Static-Files)). Add headers first with `c.set_header(name, value)` (up to 16) and call `c.close()` first
+(see [Static Files](Static-Files)). Add headers first with `c.set_header(name, value)` (up to 16), trailer fields with
+`c.set_trailer(name, value)` (up to 4; sent over HTTP/2 only, see [HTTP/2](HTTP-2)), and call `c.close()` first
 to close the connection after the response. One response per request; a second call is ignored (it panics in
 `-d viltrum_debug` builds).
+
+`c.json` writes what `x.json2.encode` writes: strings, bools, numbers, arrays, maps, structs (embedded ones
+flattened), enums by name, options, pointers, sum types (a struct variant with `"_type"`), interfaces as `null`
+and `time.Time` as RFC 3339. None and nil fields are left out; `@[json: 'name']`, `@[json: '-']`, `@[skip]`,
+`@[omitempty]` and `@[json_null]` work as in `x.json2`.
 
 The framework writes `Content-Length`, `Date` (on by default) and `Server` (if `Options.server_header` is set).
 HEAD answers keep `Content-Length` and drop the body. A 405 carries `Allow` with the methods the path has.
@@ -52,7 +58,7 @@ app.post('/logout', fn (mut c viltrum.Ctx) {
 })
 ```
 
-- `c.html(status, s)` answers `text/html; charset=utf-8`.
+- `c.html(status, s)` answers `text/html; charset=utf-8`. For pages built from a template, `c.render(status, t, value)` ([Templates](Templates)).
 - `c.redirect(status, location)` answers 301, 302, 303, 307 or 308 with `Location` and an empty body. A location
   holding CR or LF is dropped, like any header value.
 - `c.set_cookie(viltrum.Cookie{...})` adds a `Set-Cookie`. The defaults are the safe ones for a session:
@@ -86,9 +92,16 @@ By the time `cb` runs the request is gone: path, params, headers and body read e
 `after` are dropped, so pass what `cb` needs in `arg` (a value, or an index into your own per-worker state).
 Requests pipelined behind a deferred one wait their turn, the connection's timeouts pause while it waits, and
 a connection that closes first simply drops its response. Over HTTP/2 only the request's own stream waits;
-the connection's other streams are answered meanwhile ([docs/http2.md](HTTP-2)). Middleware that runs after `c.next()` sees no
+the connection's other streams are answered meanwhile ([HTTP/2](HTTP-2)). Middleware that runs after `c.next()` sees no
 response yet, so a deferred response is not gzipped. `ms <= 0` calls `cb` right away. Timers have millisecond
-granularity and round up.
+granularity and round up. A response written in the handler after `after` is dropped: the callback answers the
+request.
+
+`c.suspend(token, timeout_ms, cb, arg)` is the same wait, and also ends when `app.wake(token)` is called from
+any thread — a query finishing on another thread, for example. `token` is yours: its low 32 bits pick a slot
+from 1 to 8191, and the high 32 bits are a generation so a late wake cannot answer the next request that
+reused the slot. `0` is not wakeable. `cb` may suspend again. Over HTTP/2 the wake is not delivered and the
+timeout still answers.
 
 ## Middleware
 

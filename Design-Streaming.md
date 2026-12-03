@@ -1,6 +1,6 @@
 # Design: streaming responses and SSE on the 1.x core
 
-Status: implemented, on HTTP/1.1 (Phase 7a) and HTTP/2 (7b). User guide: [docs/streaming.md](Streaming-and-SSE).
+Status: implemented, on HTTP/1.1 (Phase 7a) and HTTP/2 (7b). User guide: [Streaming and SSE](Streaming-and-SSE).
 
 ## Goal
 

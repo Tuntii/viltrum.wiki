@@ -69,11 +69,14 @@ The same `Ctx` as over HTTP/1.1. Specifically:
 - Response headers go out lowercase. `Connection`, `Keep-Alive`, `Transfer-Encoding` and `Upgrade` are
   dropped (they have no meaning in HTTP/2). `c.close()` does not close an HTTP/2 connection.
 - Files (`c.file`, `app.static_files`) stream from disk as the client's flow-control windows allow.
+- Trailer fields (`c.set_trailer(name, value)`, up to 4, gRPC's `grpc-status` for one) end the stream in a
+  HEADERS frame after the last DATA. A file answer and a streaming response go without them, and so does
+  every HTTP/1.1 response.
 
 - Deferred responses (`c.after`) hold only their own stream: the connection's other streams are answered
   meanwhile, and the response goes out on the window the client gave the stream while it waited. A stream
   the client resets while it waits drops its response.
-- Streaming responses (`c.stream`, `c.sse`, [docs/streaming.md](Streaming-and-SSE)) run one per HTTP/2 stream:
+- Streaming responses (`c.stream`, `c.sse`, [Streaming and SSE](Streaming-and-SSE)) run one per HTTP/2 stream:
   writes go out as DATA within the windows, `end()` sets END_STREAM, `on_drain` follows the stream's window,
   and a RST_STREAM from the client ends the stream. Many SSE streams share one connection.
 
@@ -83,7 +86,9 @@ HTTP/1.1 for those routes.
 ## Limits
 
 Each holds per connection; going past one ends what it says, the rest of the connection carries on unless
-noted.
+noted. A stream reset while its response is deferred (`c.after`, `c.fetch`) keeps counting toward the 128
+concurrent streams until its timer is due or its fetch is answered, so resetting streams does not buy more
+deferred work.
 
 | Limit | Value | Past it |
 |-------|-------|---------|
@@ -93,11 +98,12 @@ noted.
 | Request body | `Limits.max_body_bytes` (1 MiB) | **413**, and the stream is reset |
 | Bodies held at once | each stream's window starts at 64 KiB and reopens as its body is read; while the bodies held pass `max_body_bytes`, only the oldest stream's window reopens | the other streams wait, never fail |
 | Bodies arriving at once | as many streams as fit `max_body_bytes` with their starting windows (16 at the defaults) | a request with a body past that is refused (REFUSED_STREAM, which clients retry) |
-| Responses waiting on the client's windows | `Options.max_pending` (1 MiB) of bodies, 32 files | new streams are refused (REFUSED_STREAM, which clients retry) |
+| Responses waiting on the client's windows | `Options.max_pending` (1 MiB) of bodies, 64 KiB when the client's `SETTINGS_INITIAL_WINDOW_SIZE` is under 16 KiB; 32 files | new streams are refused (REFUSED_STREAM, which clients retry) |
 | One streaming response's output waiting on the client's windows | four times `Options.max_pending` | that stream is reset (CANCEL) |
 | A client that never opens its windows | `Options.write_timeout`, counted from when the waiting output last moved | the connection is closed |
 | Frame size | 16 KiB (the default; we never raise it) | the connection ends (FRAME_SIZE_ERROR) |
 | Frames that answer nothing between answered requests (PING, SETTINGS, PRIORITY, RST_STREAM, GOAWAY, empty DATA, DATA and WINDOW_UPDATE on closed streams, malformed requests, unknown types) | 1000 | the connection ends (ENHANCE_YOUR_CALM) |
+| Streams that end in a reset: the client's RST_STREAM, ours for its errors, a zero WINDOW_UPDATE (Rapid Reset, MadeYouReset) | 200, once they are more than half of the requests answered on the connection | the connection ends (ENHANCE_YOUR_CALM) |
 | HPACK dynamic table | 4096 bytes, both ways | |
 
 A malformed request (pseudo-headers missing, repeated or after a regular field, an uppercase or connection-
@@ -116,4 +122,4 @@ HTTP/1.1 head parser, so every rule a request is held to there holds here too.
 - curl and h2load as clients; HTTP/2 requests allocate nothing once a worker is warm, as HTTP/1.1 ones do (the
   zero-allocation gate covers both).
 
-Design notes: [design/1.x-http2.md](Design-HTTP-2).
+Design notes: [HTTP/2](Design-HTTP-2).

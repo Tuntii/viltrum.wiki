@@ -6,7 +6,7 @@ tokens as a model produces them, or a large body generated as the client takes i
 callbacks. They run on the worker that owns the connection, one at a time, so per-stream state needs no lock.
 Like handlers, they must not block.
 
-The same handler serves HTTP/1.1 and HTTP/2 ([docs/http2.md](HTTP-2)). Over HTTP/2 each stream is one
+The same handler serves HTTP/1.1 and HTTP/2 ([HTTP/2](HTTP-2)). Over HTTP/2 each stream is one
 HTTP/2 stream, so one connection carries many of them beside its other requests. That matters for SSE in
 browsers, which open at most six HTTP/1.1 connections per origin, and so at most six `EventSource`s; over
 HTTP/2 the limit is the 128 concurrent streams the server announces. See
@@ -114,7 +114,7 @@ for the next turn of the event loop.
 ## Sending from elsewhere
 
 Any thread can write to a stream, or to every stream on a topic. The bytes go through the same hub as
-WebSocket messages (one inbox per worker, [docs/ws.md](WebSocket)), are copied once, and are written by the
+WebSocket messages (one inbox per worker, [WebSocket](WebSocket)), are copied once, and are written by the
 stream's own worker:
 
 | Call | Sends |
